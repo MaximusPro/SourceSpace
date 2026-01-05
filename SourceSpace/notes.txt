@@ -1,0 +1,177 @@
+﻿bool CheckValidationLayerSupport(const char** validationLayers, uint32_t layerCount) {
+    uint32_t availableLayerCount;
+    vkEnumerateInstanceLayerProperties(&availableLayerCount, nullptr);
+    std::vector<VkLayerProperties> availableLayers(availableLayerCount);
+    vkEnumerateInstanceLayerProperties(&availableLayerCount, availableLayers.data());
+
+    for (uint32_t i = 0; i < layerCount; ++i) {
+        bool layerFound = false;
+        for (const auto& layer : availableLayers) {
+            if (strcmp(validationLayers[i], layer.layerName) == 0) {
+                layerFound = true;
+                break;
+            }
+        }
+        if (!layerFound) return false;
+    }
+    return true;
+}
+
+// Функция обработки сообщений окна
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    switch (uMsg) {
+	case WM_PAINT: {
+		PAINTSTRUCT ps;
+		HDC hdc = BeginPaint(hwnd, &ps);
+		// Здесь можно отрисовать что-то на окне
+		FillRect(hdc, &ps.rcPaint, (HBRUSH)(COLOR_WINDOW + 1));
+		EndPaint(hwnd, &ps);
+		return 0;
+	}
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    default:
+        return DefWindowProc(hwnd, uMsg, wParam, lParam);
+    }
+}
+
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
+    // Регистрация класса окна
+    WNDCLASS wc = {};
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = hInstance;
+    wc.lpszClassName = "VulkanWindowClass";
+    RegisterClass(&wc);
+
+    // Создание окна
+    HWND hwnd = CreateWindow("VulkanWindowClass", "Vulkan App", WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, NULL, NULL, hInstance, NULL);
+    if (!hwnd) return -1;
+    ShowWindow(hwnd, nCmdShow);
+    UpdateWindow(hwnd);
+    const char* validationLayers[] = { "VK_LAYER_KHRONOS_validation" };
+    uint32_t validationLayerCount = 1;
+
+    // Проверка поддержки слоёв
+    if (!CheckValidationLayerSupport(validationLayers, validationLayerCount)) {
+        std::cerr << "Layer validation is not supported!" << std::endl;
+        return -1;
+    }
+    uint32_t extensionCount = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr);
+    std::vector<VkExtensionProperties> extensions(extensionCount);
+    vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, extensions.data());
+
+    bool surfaceSupported = false;
+    bool win32SurfaceSupported = false;
+    for (const auto& ext : extensions) {
+        if (strcmp(ext.extensionName, "VK_KHR_surface") == 0) surfaceSupported = true;
+        if (strcmp(ext.extensionName, "VK_KHR_win32_surface") == 0) win32SurfaceSupported = true;
+    }
+    if (!surfaceSupported || !win32SurfaceSupported) {
+        MessageBox(NULL, "Необходимые расширения Vulkan не поддерживаются!", "Ошибка", MB_ICONERROR);
+        return -1;
+    }
+    // Инициализация Vulkan
+    VkInstance instance;
+    VkApplicationInfo appInfo = {};
+    appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName = "Моё Приложение";
+    appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
+    appInfo.pEngineName = "Мой Движок";
+    appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
+    appInfo.apiVersion = VK_API_VERSION_1_0;
+
+    VkInstanceCreateInfo createInfo = {};
+    createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    createInfo.pApplicationInfo = &appInfo;
+    const char* extensions1[] = { "VK_KHR_surface", "VK_KHR_win32_surface" };
+    createInfo.enabledExtensionCount = 2;
+	createInfo.ppEnabledExtensionNames = extensions1;
+    if (vkCreateInstance(&createInfo, nullptr, &instance) != VK_SUCCESS) {
+        MessageBox(NULL, "Failed to create Vulkan instance!", "Error", MB_ICONERROR);
+        return -1;
+    }
+
+    // Создание поверхности для окна
+    VkWin32SurfaceCreateInfoKHR surfaceCreateInfo = {}; 
+
+    // Ensure this include is added to the top of the file to define VkWin32SurfaceCreateInfoKHR.
+    surfaceCreateInfo.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+    surfaceCreateInfo.hwnd = hwnd;
+    surfaceCreateInfo.hinstance = hInstance;
+
+    VkSurfaceKHR surface;
+    if (vkCreateWin32SurfaceKHR(instance, &surfaceCreateInfo, nullptr, &surface) != VK_SUCCESS) {
+        MessageBox(NULL, "Failed to create Vulkan surface!", "Error", MB_ICONERROR);
+        vkDestroyInstance(instance, nullptr);
+        return -1;
+    }
+
+    // Выбор физического устройства
+    uint32_t deviceCount = 0;
+    int graphicsFamilyIndex = -1;
+    vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr);
+    std::vector<VkPhysicalDevice> devices(deviceCount);
+    vkEnumeratePhysicalDevices(instance, &deviceCount, devices.data());
+
+    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    for (const auto& device : devices) {
+        uint32_t queueFamilyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> queueFamilies(queueFamilyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(device, &queueFamilyCount, queueFamilies.data());
+
+        for (uint32_t i = 0; i < queueFamilyCount; ++i) {
+            if (queueFamilies[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
+                physicalDevice = device;
+                graphicsFamilyIndex = i; // Сохраните индекс семейства очередей
+                break;
+            }
+        }
+        if (physicalDevice != VK_NULL_HANDLE) break;
+    }
+    if (physicalDevice == VK_NULL_HANDLE) {
+        MessageBox(NULL, "Не найдено подходящее устройство Vulkan!", "Ошибка", MB_ICONERROR);
+        return -1;
+    }
+
+    // Создание логического устройства
+    VkDevice device;
+    VkDeviceQueueCreateInfo queueCreateInfo{};
+    queueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queueCreateInfo.queueFamilyIndex = graphicsFamilyIndex; // Используйте правильный индекс
+    queueCreateInfo.queueCount = 1;
+    float queuePriority = 1.0f;
+    queueCreateInfo.pQueuePriorities = &queuePriority;
+
+    VkDeviceCreateInfo deviceCreateInfo{};
+    deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    deviceCreateInfo.pQueueCreateInfos = &queueCreateInfo;
+    deviceCreateInfo.queueCreateInfoCount = 1;
+
+    if (vkCreateDevice(physicalDevice, &deviceCreateInfo, nullptr, &device) != VK_SUCCESS) {
+        MessageBox(NULL, "Не удалось создать логическое устройство Vulkan!", "Ошибка", MB_ICONERROR);
+        vkDestroySurfaceKHR(instance, surface, nullptr);
+        vkDestroyInstance(instance, nullptr);
+        return -1;
+    }
+
+    // Получение очереди
+    VkQueue graphicsQueue;
+    vkGetDeviceQueue(device, 0, 0, &graphicsQueue);
+    // Основной цикл приложения
+    MSG msg = {};
+    while (GetMessage(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+
+    // Очистка ресурсов Vulkan
+    vkDestroyDevice(device, nullptr);
+    vkDestroySurfaceKHR(instance, surface, nullptr);
+    vkDestroyInstance(instance, nullptr);
+
+    return 0;
+}
